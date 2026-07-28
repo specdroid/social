@@ -11,6 +11,7 @@ import { PrismaClient } from '@prisma/client'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
+import https from 'https'
 import QRCode from 'qrcode'
 import { SocksProxyAgent } from 'socks-proxy-agent'
 import { log } from '../../utils/logger'
@@ -381,7 +382,20 @@ export class UserWhatsAppManager {
         auth: state,
         syncFullHistory: false,
         browser: this.realisticBrowser(),
-        agent: proxyAgent as any,
+        agent: proxyAgent || (new https.Agent({ keepAlive: true, rejectUnauthorized: false }) as any),
+        markOnlineOnConnect: false,
+        fireInitQueries: false,
+        enableAutoSessionRecreation: false,
+        enableRecentMessageCache: false,
+        keepAliveIntervalMs: 60000,
+        connectTimeoutMs: 30000,
+        shouldSyncHistoryMessage: () => false,
+        options: {
+          headers: {
+            'User-Agent': 'WhatsApp/2.24.6.77',
+            'Accept-Encoding': 'gzip, deflate, br',
+          },
+        },
       })
       this.sock = sock
 
