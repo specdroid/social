@@ -16,6 +16,7 @@ export function setupWebSocket(httpServer: HttpServer): SocketIOServer {
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token || socket.handshake.query?.token
     if (!token || typeof token !== 'string') {
+      log('warn', 'system', 'Socket auth: no token provided', { id: socket.id })
       next(new Error('Authentication required'))
       return
     }
@@ -23,8 +24,10 @@ export function setupWebSocket(httpServer: HttpServer): SocketIOServer {
       const decoded = jwt.verify(token, env.JWT_SECRET) as { userId: string }
       ;(socket as any).userId = decoded.userId
       socket.join(`user:${decoded.userId}`)
+      log('info', 'system', 'Socket auth success', { userId: decoded.userId, id: socket.id })
       next()
-    } catch {
+    } catch (err) {
+      log('warn', 'system', 'Socket auth: invalid token', { id: socket.id, error: (err as Error).message })
       next(new Error('Invalid token'))
     }
   })

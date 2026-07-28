@@ -16,7 +16,7 @@ interface ConnectionState {
 const API_URL = import.meta.env.VITE_API_URL || ''
 
 export function WhatsAppLinker() {
-  const { socket, connected: socketConnected } = useSocket()
+  const { socket, connected: socketConnected, connectError } = useSocket()
   const { get, post, del, put } = useApi()
   const [qrCode, setQrCode] = useState<string | null>(null)
   const [waConnected, setWaConnected] = useState(false)
@@ -447,7 +447,7 @@ export function WhatsAppLinker() {
                'WhatsApp Device'}
             </p>
             <p className="text-xs text-zinc-500">
-              {socketConnected ? 'Connected to server' : 'Connecting to server...'}
+              {connectError ? `Socket error: ${connectError}` : socketConnected ? 'Connected to server' : 'Connecting to server...'}
             </p>
           </div>
         </div>
@@ -1006,24 +1006,12 @@ export function WhatsAppLinker() {
                     <span className="text-red-400">Blocked — {(diagnostics.tcpConnect as { error?: string })?.error || 'unknown'}</span>
                   )}
                 </div>
+                {!!(diagnostics as any).httpsStatus && (
                 <div className="flex items-center gap-2">
                   <span className="text-zinc-500">HTTPS:</span>
-                  {(diagnostics.httpsStatus as { code?: number })?.code ? (
-                    <span className="text-emerald-400">{(diagnostics.httpsStatus as { code: number }).code}</span>
-                  ) : (
-                    <span className="text-red-400">{(diagnostics as { httpsError?: string })?.httpsError || 'Failed'}</span>
-                  )}
+                  <span className="text-emerald-400">{(diagnostics as any).httpsStatus.code}</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-zinc-500">WebSocket:</span>
-                  {(diagnostics.wsUpgrade as { supported?: boolean })?.supported ? (
-                    <span className="text-emerald-400">Supported</span>
-                  ) : (diagnostics.wsUpgradeError) ? (
-                    <span className="text-red-400">{(diagnostics as { wsUpgradeError?: string }).wsUpgradeError}</span>
-                  ) : (
-                    <span className="text-yellow-400">No upgrade (expected)</span>
-                  )}
-                </div>
+                )}
               </div>
             )}
 
