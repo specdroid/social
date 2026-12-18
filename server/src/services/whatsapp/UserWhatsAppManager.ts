@@ -423,6 +423,12 @@ export class UserWhatsAppManager {
 
       const { state, saveCreds } = await useMultiFileAuthState(this.authDir)
 
+      // Was there a stored session? Words the disconnect message correctly:
+      // a rejected *login* means stale credentials were cleared; a rejected
+      // *pairing* means the phone/server refused a brand-new link (device
+      // limit or IP rate-limit), which needs different guidance.
+      const hadStoredSession = !!(state.creds?.me?.id || state.creds?.registered)
+
       const sock = makeWASocket({
         auth: state,
         syncFullHistory: false,
@@ -522,10 +528,12 @@ export class UserWhatsAppManager {
               // a fresh QR pairing.
               this.stopReconnecting = true
               const wiped = this.wipeAuthFolder()
-              log('warn', 'whatsapp', `WhatsApp session invalidated (code ${reasonCode}); auth folder wiped so a fresh QR can be generated`, { userId: this.userId, reasonCode, filesRemoved: wiped })
+              log('warn', 'whatsapp', `WhatsApp connection rejected (code ${reasonCode}, storedSession=${hadStoredSession}); auth folder wiped so a fresh QR can be generated`, { userId: this.userId, reasonCode, hadStoredSession, filesRemoved: wiped })
               this.emit('whatsapp:status', {
                 state: 'logged_out',
-                message: `WhatsApp rejected the saved session (code ${reasonCode}). Saved credentials were cleared — click "Connect WhatsApp" to scan a new QR code.`,
+                message: hadStoredSession
+                  ? `WhatsApp rejected the saved session (code ${reasonCode}). Saved credentials were cleared — click "Connect WhatsApp" to scan a new QR code.`
+                  : `WhatsApp rejected the pairing attempt (code ${reasonCode}). This usually means the account already has too many linked devices, or this server's IP is rate-limited. On your phone open WhatsApp → Settings → Linked Devices and remove old devices, wait a few minutes, then click "Connect WhatsApp" again.`,
               })
               await prisma.whatsAppSession.updateMany({ where: { userId: this.userId }, data: { isConnected: false } })
               return

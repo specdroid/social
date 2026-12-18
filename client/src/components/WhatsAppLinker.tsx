@@ -1023,8 +1023,8 @@ export function WhatsAppLinker() {
 
             {!!diagnostics && !!diagPass && !waConnected && !(diagnostics.dnsGoogle as { error?: string })?.error && (
               <div className="text-xs text-yellow-400 bg-yellow-500/10 px-3 py-2 rounded-lg">
-                WhatsApp server returns <strong>code 405</strong> (connection rejected) — IP may be rate-limited or flagged. <br/>
-                <span className="text-xs">Try: delete <code>auth_info_baileys/</code> folder, wait 60s, then restart server. If still failing, set <code>WA_ENABLED=false</code> for local dev and deploy to VPS.</span>
+                Network to WhatsApp looks fine (DNS + TCP OK), so rejections are not a firewall issue. <br/>
+                <span className="text-xs">If connections keep getting rejected (codes 401/403/405/419/500), WhatsApp is rate-limiting this server's IP or the account has too many linked devices: remove old devices under WhatsApp → Settings → Linked Devices, stop retrying for 30–60 minutes, then try once.</span>
               </div>
             )}
 
