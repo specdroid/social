@@ -1,6 +1,7 @@
 node_modules/
 dist/
 build/
+.npm-cache/
 *.db
 *.db-journal
 .env
@@ -8,6 +9,7 @@ build/
 logs/
 *.log
 auth_info_baileys/
+whatsapp-qr*.png
 .DS_Store
 *.vcf
 facebook page access token.txt

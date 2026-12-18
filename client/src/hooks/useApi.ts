@@ -8,6 +8,15 @@ function getToken(): string | null {
   return localStorage.getItem('token')
 }
 
+let sessionExpiredHandling = false
+
+function handleSessionExpired() {
+  if (sessionExpiredHandling) return
+  sessionExpiredHandling = true
+  localStorage.removeItem('token')
+  window.location.href = '/'
+}
+
 async function request<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -34,6 +43,10 @@ async function request<T>(
     })
 
     if (!response.ok) {
+      if (response.status === 401) {
+        handleSessionExpired()
+        throw new Error('Session expired. Please sign in again.')
+      }
       const error = await response.json().catch(() => ({ error: 'Request failed' }))
       throw new Error(error.error || `HTTP ${response.status}`)
     }

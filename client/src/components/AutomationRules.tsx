@@ -20,6 +20,7 @@ interface AutomationRule {
 interface ScheduledPost {
   id: string
   platform: string
+  pageId: string | null
   content: string
   mediaUrls: string | null
   scheduledAt: string
@@ -67,11 +68,13 @@ export function AutomationRules() {
   const groupPickerRef = useRef<HTMLDivElement>(null)
   const [postForm, setPostForm] = useState({
     platform: 'facebook',
+    pageId: '',
     content: '',
     scheduledAt: '',
   })
   const [showPostForm, setShowPostForm] = useState(false)
   const [editingPost, setEditingPost] = useState<string | null>(null)
+  const [fbPages, setFbPages] = useState<Array<{ id: string; pageId: string; pageName: string | null }>>([])
 
   useEffect(() => {
     loadData()
@@ -83,6 +86,12 @@ export function AutomationRules() {
       const postsData = await get<{ posts: ScheduledPost[] }>('/api/automation/posts')
       setRules(rulesData.rules || [])
       setPosts(postsData.posts || [])
+      try {
+        const pagesData = await get<{ pages: Array<{ id: string; pageId: string; pageName: string | null }> }>('/api/facebook/pages')
+        setFbPages(pagesData.pages || [])
+      } catch {
+        setFbPages([])
+      }
     } catch {
       // handle error silently
     }
@@ -316,7 +325,7 @@ export function AutomationRules() {
       }
       setShowPostForm(false)
       setEditingPost(null)
-      setPostForm({ platform: 'facebook', content: '', scheduledAt: '' })
+      setPostForm({ platform: 'facebook', pageId: '', content: '', scheduledAt: '' })
       await loadData()
     } catch {
       // handle error
@@ -329,6 +338,7 @@ export function AutomationRules() {
     const localISO = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
     setPostForm({
       platform: post.platform,
+      pageId: post.pageId || '',
       content: post.content,
       scheduledAt: localISO,
     })
@@ -926,6 +936,21 @@ export function AutomationRules() {
                 <option value="instagram">Instagram</option>
               </select>
             </div>
+            {postForm.platform === 'facebook' && (
+              <div>
+                <label className="block text-sm text-zinc-400 mb-1">Facebook Page</label>
+                <select
+                  value={postForm.pageId}
+                  onChange={(e) => setPostForm({ ...postForm, pageId: e.target.value })}
+                  className="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-50 text-sm focus:outline-none focus:border-zinc-500"
+                >
+                  <option value="">{fbPages.length === 0 ? 'No linked pages - connect one first' : 'Select a page...'}</option>
+                  {fbPages.map((p) => (
+                    <option key={p.pageId} value={p.pageId}>{p.pageName || p.pageId}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-sm text-zinc-400 mb-1">Content</label>
               <textarea
@@ -954,7 +979,7 @@ export function AutomationRules() {
               {loading ? 'Saving...' : editingPost ? 'Update' : 'Schedule'}
             </button>
             <button
-              onClick={() => { setShowPostForm(false); setEditingPost(null); setPostForm({ platform: 'facebook', content: '', scheduledAt: '' }) }}
+              onClick={() => { setShowPostForm(false); setEditingPost(null); setPostForm({ platform: 'facebook', pageId: '', content: '', scheduledAt: '' }) }}
               className="px-4 py-2 bg-zinc-800 text-zinc-300 rounded-lg text-sm hover:bg-zinc-700 transition-colors"
             >
               Cancel

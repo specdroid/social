@@ -82,12 +82,13 @@ router.get('/posts', requireAuth, async (req: AuthRequest, res: Response) => {
 })
 
 router.post('/posts', requireAuth, checkPremiumTier, async (req: AuthRequest, res: Response) => {
-  const { platform, content, mediaUrls, scheduledAt } = req.body
+  const { platform, content, mediaUrls, scheduledAt, pageId } = req.body
 
   const post = await prisma.scheduledPost.create({
     data: {
       userId: req.userId!,
       platform,
+      pageId: pageId || null,
       content,
       mediaUrls: mediaUrls ? JSON.stringify(mediaUrls) : null,
       scheduledAt: new Date(scheduledAt),
@@ -99,7 +100,7 @@ router.post('/posts', requireAuth, checkPremiumTier, async (req: AuthRequest, re
 
 router.put('/posts/:id', requireAuth, checkPremiumTier, async (req: AuthRequest, res: Response) => {
   const id = req.params.id as string
-  const { platform, content, mediaUrls, scheduledAt } = req.body
+  const { platform, content, mediaUrls, scheduledAt, pageId } = req.body
 
   const existing = await prisma.scheduledPost.findFirst({
     where: { id, userId: req.userId! },
@@ -110,6 +111,7 @@ router.put('/posts/:id', requireAuth, checkPremiumTier, async (req: AuthRequest,
     where: { id },
     data: {
       ...(platform !== undefined && { platform }),
+      ...(pageId !== undefined && { pageId: pageId || null }),
       ...(content !== undefined && { content }),
       ...(mediaUrls !== undefined && { mediaUrls: mediaUrls ? JSON.stringify(mediaUrls) : null }),
       ...(scheduledAt !== undefined && { scheduledAt: new Date(scheduledAt) }),

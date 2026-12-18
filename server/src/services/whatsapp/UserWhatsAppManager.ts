@@ -11,9 +11,7 @@ import { PrismaClient } from '@prisma/client'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
-import https from 'https'
 import QRCode from 'qrcode'
-import { SocksProxyAgent } from 'socks-proxy-agent'
 import { log } from '../../utils/logger'
 import { delay, randomDelay } from '../../utils/delay'
 import { env } from '../../config/env'
@@ -24,12 +22,58 @@ import type { ContactEntry, CreateRuleWizard, ChannelSelection, ConnectionState 
 import { matchAnyTrigger } from '../triggerMatch'
 
 const prisma = new PrismaClient()
-const MAX_RECONNECT_ATTEMPTS = 3
+const MAX_RECONNECT_ATTEMPTS = 10
 const WIZARD_TIMEOUT_MS = 5 * 60 * 1000
 const MIN_THROTTLE_MS = 30000
 const MIN_FOLLOWUP_THROTTLE_MS = 5000
 const MAX_GLOBAL_PER_MIN = 15
 const MAX_GLOBAL_PER_HOUR = 60
+
+const MESSAGE_WRAPPERS = ['ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension', 'documentWithCaptionMessage']
+
+/** Resolves the on-disk auth folder for a user (same location the manager uses). */
+export function resolveAuthDir(userId: string): string {
+  return path.resolve(process.cwd(), `../auth_info_baileys/${userId}`)
+}
+
+/** Deletes every file in a user's auth folder without needing a live manager instance. */
+export function wipeAuthDir(userId: string): number {
+  const dir = resolveAuthDir(userId)
+  if (!fs.existsSync(dir)) return 0
+  let deleted = 0
+  for (const file of fs.readdirSync(dir)) {
+    try {
+      fs.unlinkSync(path.join(dir, file))
+      deleted++
+    } catch { /* skip locked/unreadable files */ }
+  }
+  return deleted
+}
+
+// Disconnect codes that mean the stored session/identity is no longer valid on
+// WhatsApp's side. Retrying with the same credentials can never succeed — the
+// auth folder must be wiped so the next connection starts a fresh QR pairing.
+// 401 loggedOut, 403 forbidden, 405 pairing rejected/expired, 411 multidevice
+// mismatch, 419 unauthorized/expired, 500 badSession (Baileys' fallback for
+// invalid sessions when the stream error carries no code).
+const SESSION_INVALID_CODES = new Set<number>([
+  DisconnectReason.loggedOut,           // 401
+  DisconnectReason.forbidden,           // 403
+  DisconnectReason.multideviceMismatch, // 411
+  DisconnectReason.badSession,          // 500
+  405, // pairing rejected or expired on the phone side
+  419, // unauthorized / session expired
+])
+
+function unwrapMessageContent(content: Record<string, any> | undefined): Record<string, any> | undefined {
+  let cur = content
+  for (let i = 0; i < 5 && cur; i++) {
+    const wrapper = MESSAGE_WRAPPERS.find((k) => cur![k]?.message)
+    if (!wrapper) break
+    cur = cur![wrapper].message
+  }
+  return cur
+}
 
 export class UserWhatsAppManager {
   readonly userId: string
@@ -51,7 +95,7 @@ export class UserWhatsAppManager {
   constructor(userId: string, io: SocketIOServer) {
     this.userId = userId
     this.io = io
-    this.authDir = path.resolve(process.cwd(), `../auth_info_baileys/${userId}`)
+    this.authDir = resolveAuthDir(userId)
     if (!fs.existsSync(this.authDir)) {
       fs.mkdirSync(this.authDir, { recursive: true })
     }
@@ -285,6 +329,11 @@ export class UserWhatsAppManager {
 
   // ── Auth cleanup ──
 
+  /** Deletes every file in the auth folder. Returns how many were removed. */
+  private wipeAuthFolder(): number {
+    return wipeAuthDir(this.userId)
+  }
+
   async cleanupAuthFolder(): Promise<{ deleted: number; keptCreds: boolean }> {
     if (!fs.existsSync(this.authDir)) return { deleted: 0, keptCreds: false }
     let deleted = 0
@@ -304,14 +353,7 @@ export class UserWhatsAppManager {
   }
 
   async clearCredentials(): Promise<{ deleted: number }> {
-    if (!fs.existsSync(this.authDir)) return { deleted: 0 }
-    let deleted = 0
-    for (const file of fs.readdirSync(this.authDir)) {
-      try {
-        fs.unlinkSync(path.join(this.authDir, file))
-        deleted++
-      } catch { /* skip */ }
-    }
+    const deleted = this.wipeAuthFolder()
     log('info', 'whatsapp', `Credentials cleared for user ${this.userId}: ${deleted} files removed`)
     return { deleted }
   }
@@ -326,11 +368,7 @@ export class UserWhatsAppManager {
     this.latestQrDataUrl = null
     this.ownPhone = null
     this.ownLid = null
-    if (fs.existsSync(this.authDir)) {
-      for (const file of fs.readdirSync(this.authDir)) {
-        try { fs.unlinkSync(path.join(this.authDir, file)) } catch { /* skip */ }
-      }
-    }
+    this.wipeAuthFolder()
     log('info', 'whatsapp', `Auth folder force cleaned for user ${this.userId}`)
   }
 
@@ -350,7 +388,7 @@ export class UserWhatsAppManager {
   async init(): Promise<void> {
     if (this.isStarting) return
     if (this.stopReconnecting) {
-      this.emit('whatsapp:status', { state: 'stopped', message: 'WhatsApp logged out. Clear auth and restart.' })
+      this.emit('whatsapp:status', { state: 'stopped', message: 'Connection stopped. Click "Connect WhatsApp" to start a new session.' })
       return
     }
     if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
@@ -371,31 +409,29 @@ export class UserWhatsAppManager {
     try {
       this.cleanupSocket()
 
-      const { state, saveCreds } = await useMultiFileAuthState(this.authDir)
-      const proxyUrl = env.WA_PROXY_URL
-      let proxyAgent: import('https').Agent | undefined
-      if (proxyUrl) {
-        try { proxyAgent = new SocksProxyAgent(proxyUrl) as any } catch { /* ignore */ }
+      // A creds.json corrupted by a crash/partial write would make every retry
+      // fail the same way and block re-login forever. Wipe it and start fresh.
+      const credsPath = path.join(this.authDir, 'creds.json')
+      if (fs.existsSync(credsPath)) {
+        try {
+          JSON.parse(fs.readFileSync(credsPath, 'utf-8'))
+        } catch {
+          log('warn', 'whatsapp', 'Corrupt creds.json detected — wiping auth folder', { userId: this.userId })
+          this.wipeAuthFolder()
+        }
       }
+
+      const { state, saveCreds } = await useMultiFileAuthState(this.authDir)
 
       const sock = makeWASocket({
         auth: state,
         syncFullHistory: false,
         browser: this.realisticBrowser(),
-        agent: proxyAgent || (new https.Agent({ keepAlive: true, rejectUnauthorized: false }) as any),
         markOnlineOnConnect: false,
-        fireInitQueries: false,
         enableAutoSessionRecreation: false,
         enableRecentMessageCache: false,
-        keepAliveIntervalMs: 60000,
+        keepAliveIntervalMs: 30000,
         connectTimeoutMs: 30000,
-        shouldSyncHistoryMessage: () => false,
-        options: {
-          headers: {
-            'User-Agent': 'WhatsApp/2.24.6.77',
-            'Accept-Encoding': 'gzip, deflate, br',
-          },
-        },
       })
       this.sock = sock
 
@@ -473,14 +509,24 @@ export class UserWhatsAppManager {
             this.isStarting = false
             this.latestQrDataUrl = null
             const reasonCode = (lastDisconnect?.error as any)?.output?.statusCode
-            const isLoggedOut = reasonCode === DisconnectReason.loggedOut
+            const sessionInvalid = SESSION_INVALID_CODES.has(reasonCode)
 
             this.emit('whatsapp:disconnected', { reason: String(reasonCode) })
             this.cleanupSocket()
 
-            if (isLoggedOut) {
+            if (sessionInvalid) {
+              // The session/identity is dead on WhatsApp's side. If we keep the
+              // stale credentials, every future attempt re-uses them, gets
+              // rejected again and Baileys never emits a QR — re-login becomes
+              // impossible. Wipe the auth folder so the next connection starts
+              // a fresh QR pairing.
               this.stopReconnecting = true
-              this.emit('whatsapp:status', { state: 'logged_out', message: 'WhatsApp logged out from phone. Click "Connect WhatsApp" to re-link.' })
+              const wiped = this.wipeAuthFolder()
+              log('warn', 'whatsapp', `WhatsApp session invalidated (code ${reasonCode}); auth folder wiped so a fresh QR can be generated`, { userId: this.userId, reasonCode, filesRemoved: wiped })
+              this.emit('whatsapp:status', {
+                state: 'logged_out',
+                message: `WhatsApp rejected the saved session (code ${reasonCode}). Saved credentials were cleared — click "Connect WhatsApp" to scan a new QR code.`,
+              })
               await prisma.whatsAppSession.updateMany({ where: { userId: this.userId }, data: { isConnected: false } })
               return
             }
@@ -1167,12 +1213,13 @@ export class UserWhatsAppManager {
       if (!sender || sender.includes('status@broadcast')) return
       const actualSender = message.key.participant || sender
 
+      const inner = unwrapMessageContent(message.message as Record<string, any> | undefined)
       const textContent =
-        message.message?.conversation ||
-        message.message?.extendedTextMessage?.text ||
-        message.message?.imageMessage?.caption ||
-        message.message?.videoMessage?.caption ||
-        message.message?.documentMessage?.caption ||
+        inner?.conversation ||
+        inner?.extendedTextMessage?.text ||
+        inner?.imageMessage?.caption ||
+        inner?.videoMessage?.caption ||
+        inner?.documentMessage?.caption ||
         ''
 
       let sharedAllGroups: Record<string, any> | undefined
@@ -1298,7 +1345,10 @@ export class UserWhatsAppManager {
         if (!matchAnyTrigger(textContent, triggers, rule.triggerMode || 'anywhere')) continue
 
         const lastSent = this.threadTimestamps.get(sender) || 0
-        if (Date.now() - lastSent < MIN_THROTTLE_MS) continue
+        if (Date.now() - lastSent < MIN_THROTTLE_MS) {
+          log('info', 'whatsapp', 'Auto-reply skipped: chat cooldown active', { userId: this.userId, chat: sender })
+          continue
+        }
 
         let payload: any
         try { payload = JSON.parse(rule.actionPayload) } catch { payload = { replyText: rule.actionPayload } }
@@ -1326,7 +1376,10 @@ export class UserWhatsAppManager {
         const urls = payload.mediaUrls?.length ? payload.mediaUrls : (payload.mediaUrl ? [payload.mediaUrl] : [])
 
         try {
-          if (!this.checkGlobalRate()) continue
+          if (!this.checkGlobalRate()) {
+            log('warn', 'whatsapp', 'Auto-reply skipped: global rate limit reached', { userId: this.userId })
+            continue
+          }
           await delay(randomDelay(3000, 8000))
 
           async function sendWithTimeout(jid: string, content: any, ms = 20000): Promise<void> {

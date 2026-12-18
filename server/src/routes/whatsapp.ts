@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express'
 import { requireAuth } from '../middleware/auth'
 import { AuthRequest } from '../middleware/checkPremium'
 import { PrismaClient } from '@prisma/client'
-import { manager } from '../services/whatsapp'
+import { manager, wipeAuthDir } from '../services/whatsapp'
 import dns, { Resolver } from 'dns/promises'
 import net from 'net'
 import https from 'https'
@@ -189,14 +189,22 @@ router.post('/cleanup-auth', requireAuth, async (req: AuthRequest, res: Response
 
 router.post('/clear-credentials', requireAuth, async (req: AuthRequest, res: Response) => {
   const instance = getInstance(req.userId!)
-  if (!instance) { res.json({ ok: true, deleted: 0 }); return }
-  const result = await instance.clearCredentials()
-  res.json({ ok: true, deleted: result.deleted })
+  let deleted: number
+  if (instance) {
+    const result = await instance.clearCredentials()
+    deleted = result.deleted
+  } else {
+    // No live manager (e.g. right after a server restart): still wipe the
+    // on-disk folder so the next connect starts a fresh QR pairing.
+    deleted = wipeAuthDir(req.userId!)
+  }
+  res.json({ ok: true, deleted })
 })
 
 router.post('/force-clean-auth', requireAuth, async (req: AuthRequest, res: Response) => {
   const instance = getInstance(req.userId!)
   if (instance) await instance.forceCleanAuth()
+  else wipeAuthDir(req.userId!)
   res.json({ ok: true })
 })
 

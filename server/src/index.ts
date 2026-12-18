@@ -34,6 +34,22 @@ async function main(): Promise<void> {
 
   if (env.WA_ENABLED) {
     log('info', 'system', 'WhatsApp bot enabled. Users can connect via dashboard.')
+
+    // Auto-reconnect stored WhatsApp sessions on boot so restarts don't require manual reconnect
+    try {
+      const { PrismaClient } = await import('@prisma/client')
+      const prisma = new PrismaClient()
+      const sessions = await prisma.whatsAppSession.findMany({ where: { isConnected: true } })
+      for (const s of sessions) {
+        log('info', 'system', 'Auto-reconnecting WhatsApp', { userId: s.userId, phone: s.phone })
+        manager.connect(s.userId).catch((err) => {
+          log('error', 'whatsapp', 'Auto-reconnect failed', { userId: s.userId, error: (err as Error).message })
+        })
+      }
+      await prisma.$disconnect()
+    } catch (err) {
+      log('error', 'system', 'Auto-reconnect WhatsApp failed', { error: (err as Error).message })
+    }
   } else {
     log('info', 'system', 'WhatsApp bot disabled via WA_ENABLED=false')
   }

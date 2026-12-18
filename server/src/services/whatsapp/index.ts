@@ -1,3 +1,3 @@
 export { manager } from './WhatsAppManager'
-export { UserWhatsAppManager } from './UserWhatsAppManager'
+export { UserWhatsAppManager, resolveAuthDir, wipeAuthDir } from './UserWhatsAppManager'
 export type { ContactEntry, CreateRuleWizard, ChannelSelection, ConnectionState } from './types'

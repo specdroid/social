@@ -17,7 +17,11 @@ export function matchesTrigger(
     return new RegExp(`^${escaped}(?:\\s|$)`).test(lower)
   }
 
-  return new RegExp(`\\b${escaped}\\b`).test(lower)
+  try {
+    return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'u').test(lower)
+  } catch {
+    return new RegExp(`\\b${escaped}\\b`).test(lower)
+  }
 }
 
 export function matchAnyTrigger(

@@ -8,6 +8,7 @@ const prisma = new PrismaClient()
 
 class WhatsAppManagerSingleton {
   private instances = new Map<string, UserWhatsAppManager>()
+  private inFlight = new Set<string>()
   private io: SocketIOServer | null = null
 
   setSocketIO(io: SocketIOServer): void {
@@ -19,19 +20,30 @@ class WhatsAppManagerSingleton {
   }
 
   async connect(userId: string): Promise<void> {
-    const existing = this.instances.get(userId)
-    if (existing) {
-      const state = existing.getConnectionState()
-      if (state.connected || state.connecting) {
-        log('info', 'whatsapp', `User ${userId} already connected/connecting`)
-        return
-      }
-      await existing.cleanup()
+    // Guard against concurrent connect requests: two sockets sharing one auth
+    // folder kick each other off and can get the session invalidated.
+    if (this.inFlight.has(userId)) {
+      log('info', 'whatsapp', `User ${userId} connect already in progress, ignoring duplicate request`)
+      return
     }
+    this.inFlight.add(userId)
+    try {
+      const existing = this.instances.get(userId)
+      if (existing) {
+        const state = existing.getConnectionState()
+        if (state.connected || state.connecting) {
+          log('info', 'whatsapp', `User ${userId} already connected/connecting`)
+          return
+        }
+        await existing.cleanup()
+      }
 
-    const manager = new UserWhatsAppManager(userId, this.io!)
-    this.instances.set(userId, manager)
-    await manager.init()
+      const manager = new UserWhatsAppManager(userId, this.io!)
+      this.instances.set(userId, manager)
+      await manager.init()
+    } finally {
+      this.inFlight.delete(userId)
+    }
   }
 
   async disconnect(userId: string): Promise<void> {
@@ -50,7 +62,7 @@ class WhatsAppManagerSingleton {
   getStatus(userId: string): ConnectionState {
     const instance = this.instances.get(userId)
     if (!instance) {
-      return { connected: false, connecting: false, attempt: 0, maxAttempts: 3, qrAvailable: false }
+      return { connected: false, connecting: false, attempt: 0, maxAttempts: 10, qrAvailable: false }
     }
     return instance.getConnectionState()
   }

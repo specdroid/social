@@ -11,7 +11,6 @@ const envSchema = z.object({
   DATABASE_URL: z.string().default('file:./dev.db'),
   FRONTEND_URL: z.string().default('http://localhost:5173'),
   WA_ENABLED: z.coerce.boolean().default(true),
-  WA_PROXY_URL: z.string().default(''),
 
   META_VERIFY_TOKEN: z.string().default(''),
 

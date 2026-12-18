@@ -130,8 +130,17 @@ export default function App() {
     fetch(`${API_URL}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-      .then((r) => r.json())
-      .then((data) => setUserRole(data.user?.role ?? null))
+      .then((r) => {
+        if (r.status === 401) {
+          localStorage.removeItem('token')
+          setToken(null)
+          return null
+        }
+        return r.json()
+      })
+      .then((data) => {
+        if (data) setUserRole(data.user?.role ?? null)
+      })
       .catch(() => setUserRole(null))
   }, [token])
 

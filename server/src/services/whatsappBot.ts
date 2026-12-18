@@ -13,7 +13,6 @@ import fs from 'fs'
 import os from 'os'
 import { execFile } from 'child_process'
 import QRCode from 'qrcode'
-import { SocksProxyAgent } from 'socks-proxy-agent'
 import { log } from '../utils/logger'
 import { delay, randomDelay } from '../utils/delay'
 import { env } from '../config/env'
@@ -475,19 +474,6 @@ function cleanupSocket(): void {
   }
 }
 
-function createProxyAgent(): import('https').Agent | undefined {
-  const proxyUrl = env.WA_PROXY_URL
-  if (!proxyUrl) return undefined
-  try {
-    const agent = new SocksProxyAgent(proxyUrl)
-    log('info', 'whatsapp', `Using proxy: ${proxyUrl}`)
-    return agent
-  } catch (err) {
-    log('error', 'whatsapp', `Invalid proxy URL "${proxyUrl}": ${(err as Error).message}`)
-    return undefined
-  }
-}
-
 export async function initWhatsAppBot(serverIo: SocketIOServer): Promise<void> {
   setSocketIO(serverIo)
 
@@ -529,13 +515,11 @@ export async function initWhatsAppBot(serverIo: SocketIOServer): Promise<void> {
     cleanupSocket()
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR)
-    const proxyAgent = createProxyAgent()
 
     const sock = makeWASocket({
       auth: state,
       syncFullHistory: false,
       browser: realisticBrowser(),
-      agent: proxyAgent as any,
     })
 
     currentSocket = sock

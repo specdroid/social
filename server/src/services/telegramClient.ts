@@ -14,6 +14,7 @@ const prisma = new PrismaClient()
 
 let client: TelegramClient | null = null
 let stringSession: StringSession | null = null
+let connectPromise: Promise<void> | null = null
 let loginPhone = ''
 let loginPhoneCodeHash = ''
 let io: SocketIOServer | null = null
@@ -125,42 +126,66 @@ export async function initClient(userId: string): Promise<void> {
     client = null
     stringSession = null
   }
+  if (connectPromise) {
+    await connectPromise
+    return
+  }
   activeUserId = userId
   const sessionStr = await loadSession(userId)
+  if (connectPromise) {
+    await connectPromise
+    return
+  }
   stringSession = new StringSession(sessionStr)
-  client = new TelegramClient(stringSession, env.TELEGRAM_API_ID, env.TELEGRAM_API_HASH, {
+  const c = new TelegramClient(stringSession, env.TELEGRAM_API_ID, env.TELEGRAM_API_HASH, {
     connectionRetries: 5,
     retryDelay: 2000,
     autoReconnect: true,
     requestRetries: 3,
     timeout: 30000,
   })
-  await client.connect()
+  client = c
+  connectPromise = c.connect()
+    .then(() => undefined)
+    .catch((err) => {
+      if (client === c) client = null
+      stringSession = null
+      throw err
+    })
+    .finally(() => { connectPromise = null })
+  await connectPromise
+}
+
+async function verifyConnection(userId: string): Promise<void> {
+  const maxAttempts = 3
+  let lastErr: any
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      await initClient(userId)
+      const c = getClient()
+      await c.invoke(new Api.updates.GetState())
+      setupEventHandlers()
+      return
+    } catch (err: any) {
+      lastErr = err
+      if (client) {
+        try { client.disconnect() } catch { /* ignore */ }
+        try { client.destroy() } catch { /* ignore */ }
+      }
+      client = null
+      stringSession = null
+      if (attempt < maxAttempts) {
+        log('warn', 'telegram', 'Telegram not ready, retrying', { attempt, error: err.message })
+        await new Promise((r) => setTimeout(r, attempt * 2000))
+      }
+    }
+  }
+  log('error', 'telegram', 'Telegram reconnect failed', { error: lastErr?.message })
+  throw new Error('Telegram not authorised')
 }
 
 async function ensureReady(userId: string) {
-  await initClient(userId)
-  const c = getClient()
-  try {
-    await c.invoke(new Api.updates.GetState())
-    setupEventHandlers()
-  } catch (err: any) {
-    log('warn', 'telegram', 'Telegram not ready, attempting reconnect', { error: err.message })
-    try {
-      if (client) { try { client.disconnect() } catch { /* ignore */ } try { client.destroy() } catch { /* ignore */ } }
-      client = null
-      stringSession = null
-      await initClient(userId)
-      const c2 = getClient()
-      await c2.invoke(new Api.updates.GetState())
-      setupEventHandlers()
-      await saveSession(userId, '')
-      log('info', 'telegram', 'Telegram reconnected successfully')
-    } catch (err2: any) {
-      log('error', 'telegram', 'Telegram reconnect failed', { error: err2.message })
-      throw new Error('Telegram not authorised')
-    }
-  }
+  await verifyConnection(userId)
 }
 
 export async function sendCode(userId: string, phone: string): Promise<void> {
@@ -168,7 +193,8 @@ export async function sendCode(userId: string, phone: string): Promise<void> {
   const c = getClient()
 
   try {
-    await c.invoke(new Api.updates.GetState())
+    await verifyConnection(userId)
+    const c = getClient()
     const me = await c.getMe()
     await saveSession(userId, me?.phone || phone)
     setupEventHandlers()
@@ -235,9 +261,8 @@ export async function checkPassword(userId: string, password: string): Promise<v
 
 export async function getStatus(userId: string): Promise<TelegramStatus> {
   try {
-    await initClient(userId)
+    await verifyConnection(userId)
     const c = getClient()
-    await c.invoke(new Api.updates.GetState())
     const me = await c.getMe()
     setupEventHandlers()
     return { connected: true, phone: me?.phone || null }

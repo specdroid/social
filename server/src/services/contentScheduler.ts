@@ -1,6 +1,6 @@
 import cron from 'node-cron'
 import { PrismaClient } from '@prisma/client'
-import { publishToFeed } from './metaGraph'
+import { publishPost } from './metaGraph'
 import { log } from '../utils/logger'
 
 const prisma = new PrismaClient()
@@ -31,10 +31,22 @@ export function startContentScheduler(): void {
           const mediaUrls = post.mediaUrls ? JSON.parse(post.mediaUrls) : null
 
           if (post.platform === 'facebook' || post.platform === 'both') {
-            const fbAccount = post.user.facebookAccounts[0]
-            if (fbAccount?.accessToken) {
-              await publishToFeed(post.content, mediaUrls, fbAccount.accessToken)
+            const page =
+              (post.pageId && post.user.facebookPages.find((p) => p.pageId === post.pageId)) ||
+              post.user.facebookPages[0]
+
+            if (!page?.accessToken) {
+              throw new Error('No linked Facebook page with an access token found. Connect a page first.')
             }
+
+            await publishPost(page.pageId, post.content, mediaUrls, page.accessToken)
+            log('info', 'meta_api', 'Scheduled post published to page', {
+              postId: post.id,
+              pageId: page.pageId,
+              pageName: page.pageName,
+            })
+          } else {
+            throw new Error(`Publishing to platform "${post.platform}" is not supported yet.`)
           }
 
           await prisma.scheduledPost.update({
@@ -44,8 +56,6 @@ export function startContentScheduler(): void {
               publishedAt: now,
             },
           })
-
-          log('info', 'meta_api', 'Scheduled post published', { postId: post.id })
         } catch (err) {
           await prisma.scheduledPost.update({
             where: { id: post.id },

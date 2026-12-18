@@ -131,6 +131,7 @@ model ScheduledPost {
   userId       String
   user         User      @relation(fields: [userId], references: [id])
   platform     String
+  pageId       String?
   content      String
   mediaUrls    String?
   scheduledAt  DateTime
@@ -332,6 +333,7 @@ model GoogleDrive {
   expiresAt    DateTime
   email        String?
   label        String?
+  oauthApp     String   @default("default")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
